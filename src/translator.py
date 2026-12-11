@@ -507,7 +507,9 @@ _TRANSLATE_SYSTEM_PROMPT = (
     "- Behoud ALLE HTML-tags, attributen en structuur exact.\n"
     "- Vertaal ALLEEN de zichtbare tekst, nooit CSS of URLs.\n"
     "- Geef ALLEEN de vertaalde HTML terug — geen uitleg, geen code-fences.\n"
-    "- Herhaal NOOIT de Engelse brontekst; geef uitsluitend de Nederlandse vertaling.\n\n"
+    "- Herhaal NOOIT de Engelse brontekst; geef uitsluitend de Nederlandse vertaling.\n"
+    "- Richt je NOOIT tot de gebruiker. Staat er niets te vertalen, geef de "
+    "invoer dan ongewijzigd terug.\n\n"
     "TAAL — verplicht:\n"
     "- Vertaal ELKE Engelse zin; laat geen enkele Engelse zin onvertaald staan.\n"
     "- Schrijf vloeiend, idiomatisch Nederlands. Geen letterlijke vertalingen.\n"
@@ -550,6 +552,13 @@ def _translate_chunk(
     alleen tijd kosten, en het stilzwijgend terugvallen op het Engelse origineel is
     precies hoe de krant onopgemerkt onvertaald kon blijven.
     """
+    # Geen zichtbare tekst (alleen markup, zero-width-tekens, lege tabelrijen):
+    # niets te vertalen. Week 50: zo'n chunk naar het model sturen leverde een
+    # chatbericht op ("Ik zie alleen zero-width tekens… Heb je de brontekst
+    # vergeten?") dat als artikeltekst in de krant belandde.
+    if not _visible_text(html_chunk):
+        return html_chunk
+
     # Kan er überhaupt iets te vertalen zijn? Zo niet, dan is een 'nog Engels'-
     # verificatie zinloos (korte code/URL-fragmenten geven vals alarm).
     verify_language = _has_translatable_text(html_chunk)
@@ -576,6 +585,16 @@ def _translate_chunk(
             if not content or not content.strip():
                 raise ValueError("lege of ontbrekende respons van het model")
             translated = content.strip()
+
+            # Het model antwoordde als chatassistent i.p.v. te vertalen
+            # ("Heb je de brontekst vergeten? Plak de Engelse HTML hier…").
+            # Nooit in de krant: geef het origineel terug.
+            if _is_model_chatter(translated, html_chunk):
+                logger.warning(
+                    f"  ⚠️ Model gaf een chatbericht i.p.v. een vertaling "
+                    f"({len(html_chunk)} tekens chunk) — origineel behouden."
+                )
+                return html_chunk
 
             # Truncatie: het model kapte af op de tokenlimiet. De staart is dan
             # onvertaald/afgebroken. Dezelfde chunk nog eens proberen helpt niet
@@ -643,6 +662,37 @@ def _translate_split(client: OpenAI, html_chunk: str) -> str:
         # zonder tags) — meer valt er niet aan te doen dan het te accepteren.
         return halves[0] if halves else html_chunk
     return "".join(_translate_chunk(client, half) for half in halves)
+
+
+_ZERO_WIDTH_RE = re.compile(r"[​-‏ - ⁠-⁯﻿­͏ \s]+")
+
+# Typische zinnen waarmee het model zich tot de 'gebruiker' richt.
+_CHATTER_RE = re.compile(
+    r"heb\s+je\s+(de\s+)?(bron)?tekst\s+vergeten"
+    r"|plak\s+(de|hier|je)\b.{0,40}(html|tekst)"
+    r"|(ik\s+zie|er\s+(is|staat))\s+(alleen|geen|enkel).{0,80}(tekst|vertalen|html)"
+    r"|geen\s+(zichtbare\s+)?(engelse\s+)?tekst\s+(om\s+te\s+vertalen|gevonden)"
+    r"|(there\s+is|i\s+see)\s+(no|only).{0,60}(text|translate)"
+    r"|please\s+(provide|paste)\s+the\s+(english\s+)?(text|html)"
+    r"|zodra\s+je\s+(de\s+)?(tekst|html)\s+(stuurt|plakt)",
+    re.IGNORECASE,
+)
+
+
+def _visible_text(html_chunk: str) -> str:
+    """Zichtbare tekst zonder zero-width-tekens, &nbsp; en witruimte."""
+    text = BeautifulSoup(html_chunk, "html.parser").get_text(" ")
+    return _ZERO_WIDTH_RE.sub(" ", text).strip()
+
+
+def _is_model_chatter(translated: str, original: str) -> bool:
+    """True als het 'vertaalde' resultaat een chatbericht aan de gebruiker is.
+
+    Alleen als die zinnen niet al in de bron staan (een artikel over prompts
+    kan zo'n zin heus citeren).
+    """
+    m = _CHATTER_RE.search(_visible_text(translated))
+    return bool(m) and not _CHATTER_RE.search(_visible_text(original))
 
 
 def _has_translatable_text(html_chunk: str, min_words: int = 12) -> bool:
@@ -916,15 +966,24 @@ def generate_toc_entry(
         text = (response.choices[0].message.content or "").strip()
 
         # Parse het resultaat
-        short_title = subject  # fallback
+        short_title = subject  # fallback — main.py herkent dit en kort het netjes in
         description = ""
         for line in text.split("\n"):
-            line = line.strip()
-            if line.upper().startswith("TITEL:"):
-                short_title = line.split(":", 1)[1].strip()
-            elif line.upper().startswith("BESCHRIJVING:"):
-                description = line.split(":", 1)[1].strip()
+            # Week 50: het model zette er soms markdown omheen ("**TITEL:** …"),
+            # waarna de regel niet herkend werd en het volledige Engelse
+            # onderwerp in de inhoudsopgave belandde.
+            line = re.sub(r"^[\s*#>_\-\d.]+", "", line).replace("**", "").strip()
+            key, sep, value = line.partition(":")
+            value = value.strip().strip("\"'“”*_ ")
+            if not sep or not value:
+                continue
+            if key.strip().upper() in ("TITEL", "TITLE"):
+                short_title = value
+            elif key.strip().upper() in ("BESCHRIJVING", "DESCRIPTION"):
+                description = value
 
+        if short_title == subject and text:
+            logger.warning(f"  ⚠️ TOC-antwoord niet te lezen: {text[:120]!r}")
         return {"short_title": short_title, "description": description}
 
     except Exception as e:

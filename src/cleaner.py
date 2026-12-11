@@ -223,7 +223,23 @@ _PAID_PROMO_RE = re.compile(
     r"|you.re\s+(currently\s+)?a\s+free\s+subscriber\s+to"
     r"|by\s+pledging\s+a\s+future\s+subscription"
     r"|^\s*pledge\s+your\s+support\s*$"
-    r"|subscriber-only\s+posts\s+and\s+full\s+archive",
+    r"|subscriber-only\s+posts\s+and\s+full\s+archive"
+    # Week 50: The New Yorker-feed en POM-sponsorregel
+    r"|to\s+support\s+journalism\s+like\s+this,?\s+consider\s+subscribing"
+    r"|special\s+discount\s+for\s+our\s+community"
+    r"|preferred\s+source\s+in\s+google"
+    r"|^\s*continue\s+reading(\s+for\s+free)?\s*[.…→»]?\s*$"
+    r"|(deze|this)\s+(aflevering|episode|nieuwsbrief|newsletter)\s+(wordt|is)\s+(mede\s+)?"
+    r"(mogelijk\s+gemaakt|gesponsord|sponsored|brought\s+to\s+you|made\s+possible)\s+(door|by)"
+    r"|(follow|subscribe)\b.{0,40}\bin\s+your\s+favou?rite\s+podcast\s+app"
+    r"|want\s+more\s+(from|of)\s+[^?]{1,60}\?\s*subscribe"
+    r"|neem\s+(eens\s+)?een\s+kijkje\s+in\s+onze\s+telegram",
+    re.IGNORECASE,
+)
+
+# Teaser die naar de volledige tekst op de eigen site verwijst (New Yorker-feed).
+_TEASER_END_RE = re.compile(
+    r"continue\s+reading\s+for\s+free|keep\s+reading\s+with\s+a\s+\d+-day\s+free\s+trial",
     re.IGNORECASE,
 )
 _MAX_PROMO_CHARS = 1200
@@ -873,6 +889,7 @@ def _remove_substack_extras(soup: BeautifulSoup) -> None:
 _LINK_SECTION_HEADING_RE = re.compile(
     r"^\s*(where\s+to\s+find\b.{0,60}|referenced|tools\s+referenced|other\s+references"
     r"|recommended\s+books?|resources\s+mentioned|show\s*notes|timestamps"
+    r"|new\s+yorker\s+favou?rites"
     r"|in\s+this\s+episode,?\s+we\s+cover"
     r"|blog\s+and\s+detailed\s+workflow\s+walkthroughs.{0,40})\s*:?\s*$",
     re.IGNORECASE,
@@ -1089,7 +1106,11 @@ def _remove_promo_boxes(soup: BeautifulSoup) -> None:
 
 def is_paywalled(html_content: str) -> bool:
     """Substack-mail die bij de betaalmuur ophoudt (alleen een voorvertoning)."""
-    if not html_content or "paywall" not in html_content.lower():
+    if not html_content:
+        return False
+    if _TEASER_END_RE.search(html_content):
+        return True
+    if "paywall" not in html_content.lower():
         return False
     return BeautifulSoup(html_content, "html.parser").select_one(_PAYWALL_SELECTOR) is not None
 

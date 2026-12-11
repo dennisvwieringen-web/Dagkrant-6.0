@@ -446,6 +446,29 @@ def _title_words(subject: str) -> set[str]:
     return {w for w in words if w not in _TITLE_STOPWORDS}
 
 
+def _guest_names(subject: str) -> list[str]:
+    """Gastnamen uit een staart als ' | Bill Dettering and Mike Murphy (Hoopsalytics)'."""
+    m = re.search(r"\s\|\s+([^|]{3,120})$", subject)
+    if not m:
+        return []
+    tail = re.sub(r"\s*\(.*$", "", m.group(1))  # '(Hoopsalytics)' / '(Founding Deploy…'
+    names = re.split(r",\s*|\s+(?:and|en|&)\s+", tail)
+    # Een naam = minstens twee woorden met hoofdletter ('Bill Dettering').
+    return [n.strip() for n in names if re.fullmatch(r"[A-ZÀ-Þ][\w'’.-]+(?:\s+[\w'’.-]+){1,3}", n.strip())]
+
+
+def _same_guests(a: dict, b: dict) -> bool:
+    """De gasten uit de titel van het ene stuk staan allemaal in het andere stuk."""
+    for x, y in ((a, b), (b, a)):
+        names = _guest_names(x.get("subject", ""))
+        if not names:
+            continue
+        other = (y.get("subject", "") + " " + _get_truly_visible_text(y["html_content"])).lower()
+        if all(n.lower() in other for n in names):
+            return True
+    return False
+
+
 def _drop_same_episode(newsletters: list[dict]) -> list[dict]:
     """Twee stukken van dezelfde afzender over hetzelfde onderwerp → houd het langste.
 
@@ -453,6 +476,12 @@ def _drop_same_episode(newsletters: list[dict]) -> list[dict]:
     'How I AI: How Meta designed Muse with Alex Cornell' gingen over dezelfde
     aflevering. Ze delen niet genoeg tekst voor de inhoudelijke dedup, wel de
     kern van de titel: minstens 3 kernwoorden en 60% van de kortste titel.
+
+    Week 50: 'How I AI: How two basketball coaches use AI to decide who plays…'
+    en 'How two basketball coaches built an AI assistant coach… | Bill Dettering
+    and Mike Murphy (Hoopsalytics)' deelden maar 2 kernwoorden. Daarom telt ook:
+    ≥ 2 gedeelde kernwoorden én de gasten uit de titelstaart van het ene stuk
+    komen allemaal in het andere voor.
     """
     drop: set[int] = set()
     for i, a in enumerate(newsletters):
@@ -464,7 +493,8 @@ def _drop_same_episode(newsletters: list[dict]) -> list[dict]:
                 continue
             wa, wb = _title_words(a.get("subject", "")), _title_words(b.get("subject", ""))
             shared = wa & wb
-            if len(shared) < 3 or len(shared) < 0.6 * min(len(wa), len(wb)):
+            same_title = len(shared) >= 3 and len(shared) >= 0.6 * min(len(wa), len(wb))
+            if not same_title and not (len(shared) >= 2 and _same_guests(a, b)):
                 continue
             la = len(_get_truly_visible_text(a["html_content"]))
             lb = len(_get_truly_visible_text(b["html_content"]))
@@ -1091,6 +1121,16 @@ def main():
                     content_snippet=snippet,
                     section_headings=headings if len(headings) >= 3 else None,
                 )
+                # Geen bruikbare AI-titel (antwoord onleesbaar → het ruwe
+                # onderwerp kwam terug). Week 50: zo stond 'Inside tech's
+                # fastest-growing role: … | Jack Gaul (Founding Deploy…' in het
+                # Engels in de inhoudsopgave. Eén keer opnieuw, anders netjes inkorten.
+                if toc_data["short_title"] == nl["subject"]:
+                    toc_data = generate_toc_entry(
+                        nl["subject"], nl["sender"], openai_api_key, content_snippet=snippet,
+                    )
+                    if toc_data["short_title"] == nl["subject"]:
+                        toc_data["short_title"] = _fallback_title(nl["subject"])
             toc_entries.append({
                 "subject": nl["subject"],
                 "sender": nl["display_sender"],
