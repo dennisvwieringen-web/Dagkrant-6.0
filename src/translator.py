@@ -968,6 +968,7 @@ def generate_toc_entry(
         # Parse het resultaat
         short_title = subject  # fallback — main.py herkent dit en kort het netjes in
         description = ""
+        parsed = False
         for line in text.split("\n"):
             # Week 50: het model zette er soms markdown omheen ("**TITEL:** …"),
             # waarna de regel niet herkend werd en het volledige Engelse
@@ -979,12 +980,13 @@ def generate_toc_entry(
                 continue
             if key.strip().upper() in ("TITEL", "TITLE"):
                 short_title = value
+                parsed = True
             elif key.strip().upper() in ("BESCHRIJVING", "DESCRIPTION"):
                 description = value
 
-        if short_title == subject and text:
+        if not parsed:
             logger.warning(f"  ⚠️ TOC-antwoord niet te lezen: {text[:120]!r}")
-        return {"short_title": short_title, "description": description}
+        return {"short_title": short_title, "description": description, "parsed": parsed}
 
     except Exception as e:
         if _is_permanent_error(e):
@@ -994,4 +996,4 @@ def generate_toc_entry(
             _toc_model = _FALLBACK_MODEL
             return generate_toc_entry(subject, sender, openai_api_key, content_snippet, section_headings)
         logger.error(f"Fout bij genereren TOC entry: {e}")
-        return {"short_title": subject, "description": ""}
+        return {"short_title": subject, "description": "", "parsed": False}

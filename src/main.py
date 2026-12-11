@@ -87,6 +87,29 @@ def _get_truly_visible_text(html: str) -> str:
     text = text.replace("\xa0", "").strip()
     return text
 
+
+# Onzichtbare opvultekens uit e-mailpreheaders (zero-width, soft hyphen,
+# combining grapheme joiner, BOM, figure/hair spaces).
+_INVISIBLE_CHARS_RE = re.compile("[­͏؜ᅟᅠ឴឵᠎​-‏ -  -⁯ㅤ﻿ﾠ]")
+
+
+def _toc_snippet(soup: BeautifulSoup, limit: int = 500) -> str:
+    """
+    Begin van de zichtbare artikeltekst voor de TOC-prompt.
+
+    Week 50: het Jack Gaul-stuk begon met een preheader van honderden
+    onzichtbare opvultekens. De snippet bestond daardoor alleen uit '‌ ͏ ‌ ͏…',
+    het model weigerde een titel en het Engelse onderwerp bleef staan.
+    """
+    soup = BeautifulSoup(str(soup), "html.parser")
+    for tag in soup.find_all(["style", "link", "script"]):
+        tag.decompose()
+    for tag in soup.find_all(style=_DISPLAY_NONE_RE):
+        tag.decompose()
+    text = _INVISIBLE_CHARS_RE.sub("", soup.get_text(separator=" ", strip=True))
+    text = re.sub(r"\s+", " ", text.replace("\xa0", " ")).strip()
+    return text[:limit]
+
 # Terugkijkvenster: 8 dagen. De krant verschijnt wekelijks (vrijdag), dus 7 dagen
 # dekt precies één editie; de extra dag vangt handmatig gelabelde mails die pas
 # na de vorige editie hun label kregen. De verzonden-administratie (zie
@@ -1100,7 +1123,7 @@ def main():
             headings: list[str] = []
             try:
                 soup = BeautifulSoup(nl["html_content"], "html.parser")
-                snippet = soup.get_text(separator=" ", strip=True)[:500]
+                snippet = _toc_snippet(soup)
                 headings = [
                     t for h in soup.find_all(["h1", "h2", "h3"])
                     if 3 <= len(t := h.get_text(" ", strip=True)) <= 120
@@ -1125,11 +1148,13 @@ def main():
                 # onderwerp kwam terug). Week 50: zo stond 'Inside tech's
                 # fastest-growing role: … | Jack Gaul (Founding Deploy…' in het
                 # Engels in de inhoudsopgave. Eén keer opnieuw, anders netjes inkorten.
-                if toc_data["short_title"] == nl["subject"]:
+                # Let op: alléén op 'parsed' letten — een geldig antwoord mag
+                # best gelijk zijn aan het onderwerp (Nederlandse titels).
+                if not toc_data.get("parsed", True):
                     toc_data = generate_toc_entry(
                         nl["subject"], nl["sender"], openai_api_key, content_snippet=snippet,
                     )
-                    if toc_data["short_title"] == nl["subject"]:
+                    if not toc_data.get("parsed", True):
                         toc_data["short_title"] = _fallback_title(nl["subject"])
             toc_entries.append({
                 "subject": nl["subject"],
