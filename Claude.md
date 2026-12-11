@@ -246,7 +246,14 @@ Naast de wekelijkse editie kan dezelfde workflow ook een **magazine** genereren:
 - **Kill-list matcht op tekst mét spaties:** `_remove_killlisted_elements()` gebruikt `get_text(" ", strip=True)`. Met kaal `strip=True` werd `<a>Op de blog</a> of <a>reader</a> lezen` → "Op de blogofreaderlezen", waardoor `\s+`-patronen nooit matchten. Nieuwe patronen: Pfauth like-knop/slotoproep, AI Report "Kopieer de prompt en pas het aan" (verankerd met `^…$` — de woorden komen ook in lopende tekst voor), Wilfred Rubens' voetregel "Deze pagina bevat al mijn bijdragen…".
 - **Geen gekleurde wrappers in print:** `_neutralize_wrapper_backgrounds()` in `renderer.py` haalt lichte achtergrondkleuren weg van elementen met > 1200 tekens (plus kleinere blokken in exact dezelfde kleur). AI Report zette ~40 pagina's op roze. Kaders (prompts/citaten) en donkere wrappers (lichte tekst!) blijven.
 - **Eén lettertype:** alle artikelinhoud in Georgia (behalve `pre`/`code`), tegen schreefloze inline-fonts (Billy Oppenheimer).
-- **TOC bij verzamel-edities:** `generate_toc_entry()` krijgt bij ≥ 3 tussenkoppen (h1–h3) die mee, zodat de beschrijving niet alleen het eerste item noemt; prompt verbiedt verzonnen jaartallen.
+- **TOC bij verzamel-edities (14 okt):** `generate_toc_entry()` krijgt bij ≥ 3 tussenkoppen (h1–h3) die mee, zodat de beschrijving niet alleen het eerste item noemt; prompt verbiedt verzonnen jaartallen.
+
+**Na weekkrant 50 (11 december 2026):**
+- **Chatbericht van de vertaler in de krant:** een chunk zonder zichtbare tekst (zero-width-tekens, lege tabelrij) ging naar het model, dat antwoordde "Ik zie alleen zero-width tekens… Heb je de brontekst vergeten?" — en dat kwam als artikeltekst in de PDF. Nu: `_translate_chunk()` stuurt chunks zonder zichtbare tekst (`_visible_text()`) niet meer naar de API, en een antwoord dat op `_CHATTER_RE` matcht (en niet al in de bron stond) wordt verworpen → origineel blijft. Systeemprompt zegt ook: nooit tot de gebruiker richten.
+- **Zelfde aflevering dubbel (Lenny + How I AI):** de titels deelden maar 2 kernwoorden. `_drop_same_episode()` accepteert nu ook ≥ 2 gedeelde kernwoorden als de gasten uit de titelstaart van het ene stuk (" | Bill Dettering and Mike Murphy (Hoopsalytics)", `_guest_names()`) allemaal in het andere stuk voorkomen.
+- **Engelse titel in de inhoudsopgave:** het TOC-antwoord werd soms niet herkend (markdown als `**TITEL:**`) en dan kwam het ruwe onderwerp terug. Parser tolereert nu markdown/nummering; komt het onderwerp toch terug, dan één nieuwe poging en anders `_fallback_title()` (gaststaart weg).
+- **Promo weg:** New Yorker-feed ("To support journalism like this, consider subscribing", "special discount", "preferred source in Google", "Continue reading for free", linklijst "New Yorker Favorites"), sponsorregel "Deze aflevering wordt mede mogelijk gemaakt door…", Lenny's "Follow in your favorite podcast app", "Want more from X? Subscribe…", POM's Telegram-oproep.
+- **Teaser-label:** `is_paywalled()` geeft ook `True` bij "Continue reading for free" — de New Yorker-feed bevat altijd alleen het begin; zo'n stuk krijgt nu het label "voorproefje".
 
 ---
 
